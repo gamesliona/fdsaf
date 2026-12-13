@@ -49,8 +49,8 @@ Open that URL on your phone and use Add to Home Screen.
 
 - Upload from gallery or camera.
 - Drag the preview to reposition the photo.
-- Adjust text size for the caption.
-- Move the caption up or down inside the Notes box.
+- Auto fit caption centers and sizes the caption inside the Notes box by default.
+- Turn off Auto fit caption to adjust the text size or move the caption up and down yourself.
 - Leave Manual lines on to make Enter/newlines in the text box become real caption lines.
 - Adjust zoom and offsets.
 - Tap Reset or the small `0` buttons to return positioning values to neutral.

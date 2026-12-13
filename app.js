@@ -4,6 +4,7 @@ const ctx = canvas.getContext("2d");
 const imageInput = document.querySelector("#imageInput");
 const imageInput2 = document.querySelector("#imageInput2");
 const captionInput = document.querySelector("#captionInput");
+const autoFitInput = document.querySelector("#autoFitInput");
 const textSizeInput = document.querySelector("#textSizeInput");
 const textOffsetYInput = document.querySelector("#textOffsetYInput");
 const lineHeightInput = document.querySelector("#lineHeightInput");
@@ -57,6 +58,7 @@ const W = canvas.width;
 const H = canvas.height;
 const photoArea = { x: 0, y: 0, w: W, h: 900 };
 const captionArea = { x: 50, y: 875, w: 980, h: 300 };
+const captionPadding = 16;
 const captionFont = '"Bebas Neue", sans-serif';
 const captionWhite = "#f7f7f7";
 const logoGreen = "#05f439";
@@ -137,22 +139,85 @@ function drawCaption() {
   const text = state.caption;
   if (!text.trim()) return;
 
-  const fontSize = state.textSize;
-  const lines = wrapRichText(text, captionArea.w, fontSize);
-  const lineMetrics = captionLineMetrics(lines);
-  const totalHeight = lineMetrics.totalHeight;
-  const firstY = captionArea.y + (captionArea.h - totalHeight) / 2 + lineMetrics.firstLineSize * 0.82 + state.textOffsetY;
-
   ctx.save();
-  setCaptionFont(fontSize);
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  let y = firstY;
-  lines.forEach((line, index) => {
-    drawRichLine(line, captionArea.x + captionArea.w / 2, y);
-    y += lineMetrics.advances[index] || 0;
-  });
+  const centerX = captionArea.x + captionArea.w / 2;
+  const centerY = captionArea.y + captionArea.h / 2;
+
+  if (autoFitInput.checked) {
+    const layout = fitCaption(text);
+    const originY = centerY - (layout.top + layout.bottom) / 2;
+    for (const line of layout.lines) {
+      drawRichLine(line.tokens, centerX + line.x, originY + line.y);
+    }
+  } else {
+    const lines = wrapRichText(text, captionArea.w);
+    const { advances, firstLineSize, totalHeight } = captionLineMetrics(lines);
+    let y = centerY - totalHeight / 2 + firstLineSize * 0.82 + state.textOffsetY;
+    lines.forEach((line, index) => {
+      drawRichLine(line, centerX - lineWidth(line) / 2, y);
+      y += advances[index];
+    });
+  }
   ctx.restore();
+}
+
+function fitCaption(text) {
+  const maxWidth = captionArea.w - 2 * captionPadding;
+  const maxHeight = captionArea.h - 2 * captionPadding;
+  const largestSize = Math.max(state.textSize, ...state.textSizeRanges.map((range) => range.size));
+  let low = 0;
+  let high = Number(textSizeInput.max) / largestSize;
+  const fits = (layout) => layout.width <= maxWidth && layout.bottom - layout.top <= maxHeight;
+  const largest = measureCaption(text, maxWidth, high);
+  if (fits(largest)) return largest;
+
+  let best = measureCaption(text, maxWidth, high / 1024);
+  for (let step = 0; step < 10; step++) {
+    const scale = (low + high) / 2;
+    const layout = measureCaption(text, maxWidth, scale);
+    if (fits(layout)) {
+      best = layout;
+      low = scale;
+    } else {
+      high = scale;
+    }
+  }
+  return best;
+}
+
+function measureCaption(text, maxWidth, scale) {
+  const lines = wrapRichText(text, maxWidth, scale);
+  const { advances } = captionLineMetrics(lines, state.textSize * scale);
+  let top = Infinity;
+  let bottom = -Infinity;
+  let width = 0;
+  let y = 0;
+
+  const positionedLines = lines.map((tokens, index) => {
+    const lineSize = lineMaxFontSize(tokens);
+    let left = Infinity;
+    let right = -Infinity;
+    let x = 0;
+    for (const token of tokens) {
+      const metrics = measureText(token.text, token.fontSize);
+      if (metrics.actualBoundingBoxAscent || metrics.actualBoundingBoxDescent) {
+        const baseline = y + tokenOffsetY(token, lineSize);
+        top = Math.min(top, baseline - metrics.actualBoundingBoxAscent);
+        bottom = Math.max(bottom, baseline + metrics.actualBoundingBoxDescent);
+        left = Math.min(left, x - metrics.actualBoundingBoxLeft);
+        right = Math.max(right, x + metrics.actualBoundingBoxRight);
+      }
+      x += metrics.width;
+    }
+    const line = { tokens, x: Number.isFinite(left) ? -(left + right) / 2 : 0, y };
+    width = Math.max(width, right - left);
+    y += advances[index];
+    return line;
+  });
+
+  return { lines: positionedLines, width, top: Number.isFinite(top) ? top : 0, bottom: Number.isFinite(bottom) ? bottom : 0 };
 }
 
 
@@ -177,9 +242,8 @@ function coverRect(srcW, srcH, destW, destH) {
   return { w: srcW * scale, h: srcH * scale };
 }
 
-function wrapRichText(text, maxWidth, fontSize) {
-  setCaptionFont(fontSize);
-  if (!state.manualLines) return wrapParagraph(normalizeCaptionText(text), maxWidth);
+function wrapRichText(text, maxWidth, scale = 1) {
+  if (!state.manualLines) return wrapParagraph(normalizeCaptionText(text), maxWidth, scale);
 
   const forcedLines = text.replace(/\r\n/g, "\n").split("\n");
   const lines = [];
@@ -193,11 +257,11 @@ function wrapRichText(text, maxWidth, fontSize) {
       sourceStart += forcedLine.length + 1;
       continue;
     }
-    lines.push(...wrapParagraph({ text: lineText, sourceStart: sourceStart + Math.max(trimOffset, 0) }, maxWidth));
+    lines.push(...wrapParagraph({ text: lineText, sourceStart: sourceStart + Math.max(trimOffset, 0) }, maxWidth, scale));
     sourceStart += forcedLine.length + 1;
   }
 
-  return lines.length ? lines : [[makeToken("Your caption", false, 0, 0)]];
+  return lines.length ? lines : [[makeToken("Your caption", false, 0, 0, scale)]];
 }
 
 function normalizeCaptionText(text) {
@@ -206,8 +270,8 @@ function normalizeCaptionText(text) {
   return { text: match[0].replace(/\s+/g, " "), sourceStart: match.index };
 }
 
-function wrapParagraph(paragraph, maxWidth) {
-  const tokens = tokenizeSegments(parseMarkdownSegments(paragraph.text, paragraph.sourceStart));
+function wrapParagraph(paragraph, maxWidth, scale) {
+  const tokens = tokenizeSegments(parseMarkdownSegments(paragraph.text, paragraph.sourceStart), scale);
   const lines = [];
   let line = [];
   let width = 0;
@@ -221,7 +285,7 @@ function wrapParagraph(paragraph, maxWidth) {
 
     const pieces = splitLongToken(token, maxWidth);
     for (const piece of pieces) {
-      const spaceToken = makeToken(" ", false, piece.sourceStart, piece.sourceEnd);
+      const spaceToken = makeToken(" ", false, piece.sourceStart, piece.sourceEnd, scale);
       const spaceWidth = needsSpace && line.length ? measureToken(spaceToken) : 0;
       const pieceWidth = measureToken(piece);
 
@@ -285,7 +349,7 @@ function emphasisMarkerAt(text, index) {
   return text[index + 1] === char ? char + char : char;
 }
 
-function tokenizeSegments(segments) {
+function tokenizeSegments(segments, scale) {
   return segments.flatMap((segment) => {
     let cursor = 0;
     return segment.text
@@ -295,19 +359,19 @@ function tokenizeSegments(segments) {
         const sourceStart = segment.sourceStart + cursor;
         cursor += part.length;
         const isSpace = /\s+/.test(part);
-        return makeToken(isSpace ? " " : part, segment.highlight && !isSpace, sourceStart, sourceStart + part.length);
+        return makeToken(isSpace ? " " : part, segment.highlight && !isSpace, sourceStart, sourceStart + part.length, scale);
       });
   });
 }
 
-function makeToken(text, highlight, sourceStart, sourceEnd) {
+function makeToken(text, highlight, sourceStart, sourceEnd, scale) {
   const lineHeightRange = latestRangeForPosition(state.lineHeightRanges, sourceStart, sourceEnd);
   return {
     text,
     highlight,
     sourceStart,
     sourceEnd,
-    fontSize: textSizeForRange(sourceStart, sourceEnd),
+    fontSize: textSizeForRange(sourceStart, sourceEnd) * scale,
     lineHeight: lineHeightRange?.lineHeight || state.lineHeight,
     hasLineHeightOverride: Boolean(lineHeightRange),
   };
@@ -329,7 +393,7 @@ function splitLongToken(token, maxWidth) {
   const pieces = [];
   let piece = "";
   for (const char of token.text) {
-    if (measureText(piece + char, token.fontSize) <= maxWidth) {
+    if (measureText(piece + char, token.fontSize).width <= maxWidth) {
       piece += char;
     } else {
       if (piece) pieces.push({ ...token, text: piece });
@@ -341,13 +405,11 @@ function splitLongToken(token, maxWidth) {
   return pieces;
 }
 
-function drawRichLine(line, centerX, y) {
-  const totalWidth = lineWidth(line);
+function drawRichLine(line, x, y) {
   const lineFontSize = lineMaxFontSize(line);
-  let x = centerX - totalWidth / 2;
 
   for (const token of line) {
-    const tokenY = y + tokenTopAlignmentOffset(token, lineFontSize) + tokenBaselineOffset(token);
+    const tokenY = y + tokenOffsetY(token, lineFontSize);
     if (token.highlight) {
       drawGreenText(token, x, tokenY);
     } else {
@@ -363,15 +425,10 @@ function lineMaxFontSize(line) {
   return line.length ? Math.max(...line.map((token) => token.fontSize || state.textSize)) : state.textSize;
 }
 
-function tokenTopAlignmentOffset(token, lineFontSize) {
+function tokenOffsetY(token, lineFontSize) {
   const fontSize = token.fontSize || state.textSize;
-  return Math.round((fontSize - lineFontSize) * 0.82);
-}
-
-function tokenBaselineOffset(token) {
-  if (!token.hasLineHeightOverride) return 0;
-  const fontSize = token.fontSize || state.textSize;
-  return Math.round((token.lineHeight - state.lineHeight) * fontSize);
+  const top = Math.round((fontSize - lineFontSize) * 0.82);
+  return token.hasLineHeightOverride ? top + Math.round((token.lineHeight - state.lineHeight) * fontSize) : top;
 }
 
 function drawGreenText(token, x, y) {
@@ -399,8 +456,8 @@ function lineWidth(line) {
   return line.reduce((sum, token) => sum + measureToken(token), 0);
 }
 
-function captionLineMetrics(lines) {
-  const lineSizes = lines.map((line) => (line.length ? Math.max(...line.map((token) => token.fontSize || state.textSize)) : state.textSize));
+function captionLineMetrics(lines, emptyLineSize = state.textSize) {
+  const lineSizes = lines.map((line) => (line.length ? lineMaxFontSize(line) : emptyLineSize));
   const lineHeights = lines.map((line) => (line.length ? Math.min(...line.map((token) => (token.hasLineHeightOverride ? state.lineHeight : token.lineHeight || state.lineHeight))) : state.lineHeight));
   const advances = lines.map((_, index) => {
     if (index === lines.length - 1) return 0;
@@ -409,22 +466,29 @@ function captionLineMetrics(lines) {
     return Math.round(nextSize * nextHeight);
   });
   return {
-    firstLineSize: lineSizes[0] || state.textSize,
+    firstLineSize: lineSizes[0] || emptyLineSize,
     advances,
-    totalHeight: advances.reduce((sum, advance) => sum + advance, lineSizes.at(-1) || state.textSize),
+    totalHeight: advances.reduce((sum, advance) => sum + advance, lineSizes.at(-1) || emptyLineSize),
   };
 }
 
 function measureToken(token) {
-  return measureText(token.text, token.fontSize || state.textSize);
+  return measureText(token.text, token.fontSize || state.textSize).width;
 }
 
 function measureText(text, fontSize = state.textSize, italic = false) {
   ctx.save();
   setCaptionFont(fontSize, italic);
-  const width = ctx.measureText(text).width;
+  const metrics = ctx.measureText(text);
   ctx.restore();
-  return width;
+  return metrics;
+}
+
+function syncCaptionControls() {
+  for (const input of [textSizeInput, textOffsetYInput]) {
+    input.disabled = autoFitInput.checked;
+    document.querySelector(`[data-reset="${input.id}"]`).disabled = input.disabled;
+  }
 }
 
 function syncPositionControls() {
@@ -694,6 +758,10 @@ captionInput.addEventListener("input", () => {
 captionInput.addEventListener("select", rememberTextSelection);
 captionInput.addEventListener("keyup", rememberTextSelection);
 captionInput.addEventListener("mouseup", rememberTextSelection);
+autoFitInput.addEventListener("change", () => {
+  syncCaptionControls();
+  draw();
+});
 textSizeInput.addEventListener("input", handleTextSizeInput);
 textOffsetYInput.addEventListener("input", updateFromControls);
 lineHeightInput.addEventListener("input", handleLineHeightInput);
@@ -726,6 +794,7 @@ if (document.fonts) {
 if (navigator.canShare) shareButton.disabled = false;
 
 syncPositionControls();
+syncCaptionControls();
 
 if (window.PointerEvent) {
   canvas.addEventListener("pointerdown", startDrag);
