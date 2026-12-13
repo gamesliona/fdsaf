@@ -58,6 +58,8 @@ const W = canvas.width;
 const H = canvas.height;
 const photoArea = { x: 0, y: 0, w: W, h: 900 };
 const captionArea = { x: 50, y: 875, w: 980, h: 300 };
+// The Notes body starts below the template toolbar and ends inside the bottom border.
+const notesBodyCenterY = (839 + 1251) / 2;
 const captionPadding = 16;
 const captionFont = '"Bebas Neue", sans-serif';
 const captionWhite = "#f7f7f7";
@@ -147,7 +149,7 @@ function drawCaption() {
 
   if (autoFitInput.checked) {
     const layout = fitCaption(text);
-    const originY = centerY - (layout.top + layout.bottom) / 2;
+    const originY = notesBodyCenterY - (layout.top + layout.bottom) / 2;
     for (const line of layout.lines) {
       drawRichLine(line.tokens, centerX + line.x, originY + line.y);
     }
