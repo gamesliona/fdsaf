@@ -1,9 +1,9 @@
-const CACHE_NAME = "rage-ctrl-generator-v31";
+const CACHE_NAME = "rage-ctrl-generator-v32";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
-  "./app.js?v=31",
+  "./app.js?v=32",
   "./manifest.webmanifest",
   "./assets/postare-rage-template.png",
   "./assets/fonts/GeistMono-Bold.ttf",

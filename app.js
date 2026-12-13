@@ -587,7 +587,7 @@ function updateFromControls() {
 
 function resetAdjustments() {
   textOffsetYInput.value = "0";
-  lineHeightInput.value = "1.22";
+  lineHeightInput.value = lineHeightInput.defaultValue;
   state.selectedTextRange = null;
   state.textSizeRanges = [];
   state.lineHeightRanges = [];
@@ -609,7 +609,7 @@ function resetSingleControl(controlId) {
   const defaults = {
     textSizeInput: "58",
     textOffsetYInput: "0",
-    lineHeightInput: "1.22",
+    lineHeightInput: lineHeightInput.defaultValue,
     zoomInput: "1",
     offsetXInput: "0",
     offsetYInput: "0",
